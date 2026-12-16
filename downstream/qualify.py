@@ -65,7 +65,8 @@ def main():
         disabled = {f"SDL_{feature}_DISABLED" for feature in
                     ("AUDIO", "CAMERA", "RENDER", "SENSOR")}
         if missing or (args.profile == "Blit" and disabled - defines):
-            raise RuntimeError(f"{header}: required configuration missing {missing | (disabled - defines if args.profile == 'Blit' else set())}")
+            absent = missing | (disabled - defines if args.profile == "Blit" else set())
+            raise RuntimeError(f"{header}: required configuration missing {sorted(absent)}")
         if args.profile == "Full" and disabled & defines:
             raise RuntimeError(f"{header}: unexpected disabled subsystems {disabled & defines}")
     shutil.copyfile(headers[0], out / "SDL_build_config.h")
@@ -75,7 +76,7 @@ def main():
                       "--output-junit", out / "upstream-tests.xml"]
     if args.profile == "Blit":
         # The upstream YUV display program needs the renderer. The disabled
-        # audio and rendering suites inside testautomation are upstream-guarded.
+        # audio and rendering suites inside testautomation follow the build options.
         upstream_tests.extend(("-E", "^test(yuv|audioinfo)$"))
     run(*upstream_tests, env=env)
 
