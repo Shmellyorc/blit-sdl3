@@ -324,6 +324,12 @@ add_sdl_test_executable(testaudiostreamdynamicresample NEEDS_RESOURCES TESTUTILS
 
 file(GLOB TESTAUTOMATION_SOURCE_FILES testautomation*.c)
 add_sdl_test_executable(testautomation NONINTERACTIVE NONINTERACTIVE_TIMEOUT 120 NEEDS_RESOURCES BUILD_DEPENDENT SOURCES ${TESTAUTOMATION_SOURCE_FILES})
+if(NOT SDL_AUDIO)
+    target_compile_definitions(testautomation PRIVATE SDL_TEST_NO_AUDIO)
+endif()
+if(NOT SDL_RENDER)
+    target_compile_definitions(testautomation PRIVATE SDL_TEST_NO_RENDER)
+endif()
 if(EMSCRIPTEN)
     target_link_options(testautomation PRIVATE -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=1gb)
 endif()

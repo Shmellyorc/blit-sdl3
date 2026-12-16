@@ -23,7 +23,9 @@ static SDLTest_TestSuiteRunner *runner;
 
 /* All test suites */
 static SDLTest_TestSuiteReference *testSuites[] = {
+#ifndef SDL_TEST_NO_AUDIO
     &audioTestSuite,
+#endif
     &clipboardTestSuite,
     &eventsTestSuite,
     &guidTestSuite,
@@ -39,7 +41,9 @@ static SDLTest_TestSuiteReference *testSuites[] = {
     &platformTestSuite,
     &propertiesTestSuite,
     &rectTestSuite,
+#ifndef SDL_TEST_NO_RENDER
     &renderTestSuite,
+#endif
     &iostrmTestSuite,
     &sdltestTestSuite,
     &stdlibTestSuite,
@@ -72,7 +76,11 @@ int main(int argc, char *argv[])
     int list = 0;
 
     /* Initialize test framework */
-    state = SDLTest_CommonCreateState(argv, SDL_INIT_VIDEO | SDL_INIT_AUDIO);
+    SDL_InitFlags flags = SDL_INIT_VIDEO;
+#ifndef SDL_TEST_NO_AUDIO
+    flags |= SDL_INIT_AUDIO;
+#endif
+    state = SDLTest_CommonCreateState(argv, flags);
     if (!state) {
         return 1;
     }

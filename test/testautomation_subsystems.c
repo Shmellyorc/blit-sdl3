@@ -5,6 +5,13 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_test.h>
 
+// The video and joystick reference-count cases also apply when SDL audio is disabled.
+#ifdef SDL_TEST_NO_AUDIO
+#define AUDIO_FLAG 0
+#else
+#define AUDIO_FLAG SDL_INIT_AUDIO
+#endif
+
 /* ================= Test Case Implementation ================== */
 
 /* Fixture */
@@ -94,14 +101,14 @@ static int SDLCALL subsystems_dependRefCountInitAllQuitByOne(void *arg)
 {
     int result;
     /* Ensure that we start with reset subsystems. */
-    SDLTest_AssertCheck(SDL_WasInit(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS) == 0,
-                        "Check result from SDL_WasInit(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS)");
+    SDLTest_AssertCheck(SDL_WasInit(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS) == 0,
+                        "Check result from SDL_WasInit(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS)");
 
-    /* Following should init SDL_INIT_EVENTS and give it +3 ref counts. */
-    SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK);
-    SDLTest_AssertPass("Call to SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK)");
-    result = SDL_WasInit(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK);
-    SDLTest_AssertCheck(result == (SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK), "Check result from SDL_WasInit(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK), expected: 0x%x, got: 0x%x", (SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK), result);
+    /* Each initialized subsystem holds a reference to SDL_INIT_EVENTS. */
+    SDL_InitSubSystem(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK);
+    SDLTest_AssertPass("Call to SDL_InitSubSystem(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK)");
+    result = SDL_WasInit(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK);
+    SDLTest_AssertCheck(result == (SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK), "Check result from SDL_WasInit(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK), expected: 0x%x, got: 0x%x", (SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK), result);
     result = SDL_WasInit(SDL_INIT_EVENTS);
     SDLTest_AssertCheck(result == SDL_INIT_EVENTS, "Check result from SDL_WasInit(SDL_INIT_EVENTS), expected: 0x4000, got: 0x%x", result);
 
@@ -110,10 +117,12 @@ static int SDLCALL subsystems_dependRefCountInitAllQuitByOne(void *arg)
     SDLTest_AssertPass("Call to SDL_QuitSubSystem(SDL_INIT_VIDEO)");
     result = SDL_WasInit(SDL_INIT_EVENTS);
     SDLTest_AssertCheck(result == SDL_INIT_EVENTS, "Check result from SDL_WasInit(SDL_INIT_EVENTS), expected: 0x4000, got: 0x%x", result);
+#ifndef SDL_TEST_NO_AUDIO
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     SDLTest_AssertPass("Call to SDL_QuitSubSystem(SDL_INIT_AUDIO)");
     result = SDL_WasInit(SDL_INIT_EVENTS);
     SDLTest_AssertCheck(result == SDL_INIT_EVENTS, "Check result from SDL_WasInit(SDL_INIT_EVENTS), expected: 0x4000, got: 0x%x", result);
+#endif
     SDL_QuitSubSystem(SDL_INIT_JOYSTICK);
     SDLTest_AssertPass("Call to SDL_QuitSubSystem(SDL_INIT_JOYSTICK)");
     result = SDL_WasInit(SDL_INIT_EVENTS);
@@ -134,22 +143,24 @@ static int SDLCALL subsystems_dependRefCountInitByOneQuitAll(void *arg)
 {
     int result;
     /* Ensure that we start with reset subsystems. */
-    SDLTest_AssertCheck(SDL_WasInit(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS) == 0,
-                        "Check result from SDL_WasInit(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS)");
+    SDLTest_AssertCheck(SDL_WasInit(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS) == 0,
+                        "Check result from SDL_WasInit(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS)");
 
-    /* Following should init SDL_INIT_EVENTS and give it +3 ref counts. */
+    /* Each initialized subsystem holds a reference to SDL_INIT_EVENTS. */
     SDL_InitSubSystem(SDL_INIT_VIDEO);
     SDLTest_AssertPass("Call to SDL_InitSubSystem(SDL_INIT_VIDEO)");
     result = SDL_WasInit(SDL_INIT_EVENTS);
     SDLTest_AssertCheck(result == SDL_INIT_EVENTS, "Check result from SDL_WasInit(SDL_INIT_EVENTS), expected: 0x4000, got: 0x%x", result);
+#ifndef SDL_TEST_NO_AUDIO
     SDL_InitSubSystem(SDL_INIT_AUDIO);
     SDLTest_AssertPass("Call to SDL_InitSubSystem(SDL_INIT_AUDIO)");
+#endif
     SDL_InitSubSystem(SDL_INIT_JOYSTICK);
     SDLTest_AssertPass("Call to SDL_InitSubSystem(SDL_INIT_JOYSTICK)");
 
     /* Quit systems all at once. */
-    SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK);
-    SDLTest_AssertPass("Call to SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK)");
+    SDL_QuitSubSystem(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK);
+    SDLTest_AssertPass("Call to SDL_QuitSubSystem(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK)");
     result = SDL_WasInit(SDL_INIT_EVENTS);
     SDLTest_AssertCheck(result == 0, "Check result from SDL_WasInit(SDL_INIT_EVENTS), expected: 0, got: 0x%x", result);
 
@@ -169,19 +180,21 @@ static int SDLCALL subsystems_dependRefCountWithExtraInit(void *arg)
 {
     int result;
     /* Ensure that we start with reset subsystems. */
-    SDLTest_AssertCheck(SDL_WasInit(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS) == 0,
-                        "Check result from SDL_WasInit(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS)");
+    SDLTest_AssertCheck(SDL_WasInit(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS) == 0,
+                        "Check result from SDL_WasInit(SDL_INIT_VIDEO | AUDIO_FLAG | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS)");
 
     /* Init EVENTS explicitly, +1 ref count. */
     SDL_InitSubSystem(SDL_INIT_EVENTS);
     SDLTest_AssertPass("Call to SDL_InitSubSystem(SDL_INIT_EVENTS)");
     result = SDL_WasInit(SDL_INIT_EVENTS);
     SDLTest_AssertCheck(result == SDL_INIT_EVENTS, "Check result from SDL_WasInit(SDL_INIT_EVENTS), expected: 0x4000, got: 0x%x", result);
-    /* Following should init SDL_INIT_EVENTS and give it +3 ref counts. */
+    /* Each initialized subsystem holds a reference to SDL_INIT_EVENTS. */
     SDL_InitSubSystem(SDL_INIT_VIDEO);
     SDLTest_AssertPass("Call to SDL_InitSubSystem(SDL_INIT_VIDEO)");
+#ifndef SDL_TEST_NO_AUDIO
     SDL_InitSubSystem(SDL_INIT_AUDIO);
     SDLTest_AssertPass("Call to SDL_InitSubSystem(SDL_INIT_AUDIO)");
+#endif
     SDL_InitSubSystem(SDL_INIT_JOYSTICK);
     SDLTest_AssertPass("Call to SDL_InitSubSystem(SDL_INIT_JOYSTICK)");
 
@@ -196,10 +209,12 @@ static int SDLCALL subsystems_dependRefCountWithExtraInit(void *arg)
     SDLTest_AssertPass("Call to SDL_QuitSubSystem(SDL_INIT_VIDEO)");
     result = SDL_WasInit(SDL_INIT_EVENTS);
     SDLTest_AssertCheck(result == SDL_INIT_EVENTS, "Check result from SDL_WasInit(SDL_INIT_EVENTS), expected: 0x4000, got: 0x%x", result);
+#ifndef SDL_TEST_NO_AUDIO
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     SDLTest_AssertPass("Call to SDL_QuitSubSystem(SDL_INIT_AUDIO)");
     result = SDL_WasInit(SDL_INIT_EVENTS);
     SDLTest_AssertCheck(result == SDL_INIT_EVENTS, "Check result from SDL_WasInit(SDL_INIT_EVENTS), expected: 0x4000, got: 0x%x", result);
+#endif
     SDL_QuitSubSystem(SDL_INIT_JOYSTICK);
     SDLTest_AssertPass("Call to SDL_QuitSubSystem(SDL_INIT_JOYSTICK)");
     result = SDL_WasInit(SDL_INIT_EVENTS);
