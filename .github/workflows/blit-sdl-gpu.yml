@@ -19,6 +19,11 @@ on:
       blit_revision:
         description: Exact Blit commit for consumer regressions
         type: string
+      apple_silicon_runner:
+        description: Standard Apple Silicon runner image
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-26
 
 permissions:
   contents: read
@@ -48,10 +53,12 @@ jobs:
           SCOPE: ${{ inputs.platforms || 'all' }}
           BLIT_REF: ${{ inputs.blit_revision }}
           EVENT: ${{ github.event_name }}
+          APPLE_RUNNER: ${{ inputs.apple_silicon_runner || 'macos-26' }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN" =~ ^[1-9][0-9]*$ ]]
+          case "$APPLE_RUNNER" in macos-15|macos-26) ;; *) exit 2 ;; esac
           if [[ -z "$BLIT_REF" ]]; then
             BLIT_REF=$(gh api repos/Shmellyorc/Blit/commits/main --jq .sha)
           fi
@@ -69,13 +76,13 @@ jobs:
           fi
           test -n "$artifacts"
           available=$(jq -R -s 'split("\n")' <<< "$artifacts")
-          targets=$(jq -c --arg scope "$SCOPE" --arg event "$EVENT" --argjson archives "$available" '
+          targets=$(jq -c --arg scope "$SCOPE" --arg event "$EVENT" --arg apple "$APPLE_RUNNER" --argjson archives "$available" '
             map(select(.id != "macos-intel" and .id != "macos-apple-silicon"))
             | map(select($scope == "all" or .id == $scope or (.id | startswith($scope + "-"))))
             | map(select(.id as $target | $event != "workflow_run" or
                 (($archives | index("qualification-\($target)-Full")) and
                  ($archives | index("qualification-\($target)-Blit")))))
-            | map(if .id == "macos-universal" then .runner = "macos-26" else . end)
+            | map(if .id == "macos-universal" then .runner = $apple else . end)
             | select(length > 0)
           ' downstream/targets.json)
           test -n "$targets"
