@@ -132,6 +132,20 @@ def main():
     run("cmake", "-S", root, "-B", build, "-DSDL_TESTS=OFF", "-DSDL_TEST_LIBRARY=OFF")
     run("cmake", "--build", build, "--config", configuration, "--parallel", "4")
     run("cmake", "--install", build, "--config", configuration, "--prefix", sdk)
+    licenses = [path for path in sdk.rglob("LICENSE.txt") if path.parent.name == "SDL3"]
+    if len(licenses) != 1 or licenses[0].read_bytes() != (root / "LICENSE.txt").read_bytes():
+        raise RuntimeError("The installed SDK does not contain the original SDL license")
+    if system == "Linux":
+        metadata = list(sdk.rglob("sdl3.pc"))
+        if len(metadata) != 1:
+            raise RuntimeError("Expected exactly one installed SDL pkg-config file")
+        pc_env = {**env, "PKG_CONFIG_PATH": "", "PKG_CONFIG_LIBDIR": str(metadata[0].parent)}
+        reported_prefix = subprocess.check_output(
+            ["pkg-config", "--dont-define-prefix", "--variable=prefix", "sdl3"],
+            env=pc_env, text=True,
+        ).strip()
+        if not reported_prefix or Path(reported_prefix).resolve() != sdk:
+            raise RuntimeError(f"SDL pkg-config files resolve to {reported_prefix!r}, expected {str(sdk)!r}")
     run("cmake", "-S", root / "downstream/tests", "-B", smoke, *compiler, *config,
         f"-DCMAKE_PREFIX_PATH={sdk}")
     run("cmake", "--build", smoke, "--config", configuration)
