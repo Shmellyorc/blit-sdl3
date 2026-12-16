@@ -2561,6 +2561,7 @@ static int SDLCALL video_getWindowSurface(void *arg)
     SDLTest_AssertCheck(result == true, "Verify return value; expected: true, got: %d", result);
     SDLTest_AssertCheck(!SDL_WindowHasSurface(window), "Validate that window does not have a surface");
 
+#ifndef SDL_TEST_NO_RENDER
     /* We should be able to create a renderer on the window now */
     renderer = SDL_CreateRenderer(window, renderer_name);
     SDLTest_AssertPass("Call to SDL_CreateRenderer(window, %s)", renderer_name);
@@ -2576,6 +2577,8 @@ static int SDLCALL video_getWindowSurface(void *arg)
     SDL_DestroyRenderer(renderer);
     SDLTest_AssertPass("Call to SDL_DestroyRenderer(renderer)");
     SDLTest_AssertCheck(!SDL_WindowHasSurface(window), "Validate that window does not have a surface");
+
+#endif
 
     /* We should be able to create a window surface again */
     surface = SDL_GetWindowSurface(window);

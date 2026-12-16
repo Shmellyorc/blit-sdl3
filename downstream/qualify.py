@@ -32,14 +32,26 @@ def main():
     system = platform.system()
     compiler = []
     if system == "Windows":
-        compiler = ["-G", "Visual Studio 17 2022", "-A", args.arch]
+        component = "ARM64" if args.arch == "ARM64" else "x86.x64"
+        vswhere = (Path(os.environ["ProgramFiles(x86)"]) /
+                   "Microsoft Visual Studio/Installer/vswhere.exe")
+        version = subprocess.check_output([
+            vswhere, "-latest", "-products", "*", "-requires",
+            f"Microsoft.VisualStudio.Component.VC.Tools.{component}",
+            "-property", "installationVersion",
+        ], text=True).strip()
+        generators = {"17": "Visual Studio 17 2022", "18": "Visual Studio 18 2026"}
+        generator = generators.get(version.split(".")[0])
+        if not generator:
+            raise RuntimeError(f"Unsupported Visual Studio installation for {args.arch}: {version}")
+        compiler = ["-G", generator, "-A", args.arch]
     elif system == "Darwin" and args.arch:
         compiler = [f"-DCMAKE_OSX_ARCHITECTURES={args.arch}"]
     env = os.environ.copy()
     env.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     config = ["-DCMAKE_BUILD_TYPE=Release"]
     if args.sanitize:
-        config = ["-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+        config = ["-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DSDL_SHARED=OFF",
                   "-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"]
         env["ASAN_OPTIONS"] = "detect_leaks=1"
     configuration = "RelWithDebInfo" if args.sanitize else "Release"
@@ -88,7 +100,7 @@ def main():
     run("cmake", "-S", root / "downstream/tests", "-B", smoke, *compiler, *config,
         f"-DCMAKE_PREFIX_PATH={sdk}")
     run("cmake", "--build", smoke, "--config", configuration)
-    exe = smoke / ("Release/blit-sdl-check.exe" if system == "Windows" else "blit-sdl-check")
+    exe = smoke / (f"{configuration}/blit-sdl-check.exe" if system == "Windows" else "blit-sdl-check")
     arch_mode = "native"
     if system == "Darwin" and args.arch == "arm64;x86_64":
         lipo = subprocess.check_output(["lipo", "-archs", exe], text=True).split()
@@ -121,7 +133,7 @@ def main():
     (out / "qualification.json").write_text(json.dumps({
         "profile": args.profile, "os": system, "machine": platform.machine(),
         "execution": arch_mode, "sanitizers": args.sanitize, "build_seconds": elapsed,
-        "gpu": gpu_results,
+        "gpu": gpu_results, "vulkan_icd": env.get("VK_DRIVER_FILES"),
     }, indent=2) + "\n")
 
 

@@ -1,3 +1,11 @@
+# blit-sdl3
+
+blit-sdl3 is a modified downstream distribution of SDL3 maintained for Blit.
+Official releases are available from [libsdl-org/SDL](https://github.com/libsdl-org/SDL/releases).
+
+See the [build profiles, dependency inventory and release process](downstream/README.md).
+
+## Upstream SDL
 
 Simple DirectMedia Layer (SDL for short) is a cross-platform library
 designed to make it easy to write multi-media software, such as games
