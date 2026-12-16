@@ -777,47 +777,46 @@ typedef struct IOStreamMemData
 static Sint64 SDLCALL mem_size(void *userdata)
 {
     const IOStreamMemData *iodata = (IOStreamMemData *) userdata;
-    return (iodata->stop - iodata->base);
+    return iodata->base ? (iodata->stop - iodata->base) : 0;
 }
 
 static Sint64 SDLCALL mem_seek(void *userdata, Sint64 offset, SDL_IOWhence whence)
 {
     IOStreamMemData *iodata = (IOStreamMemData *) userdata;
-    Uint8 *newpos;
+    const Sint64 length = mem_size(iodata);
+    Sint64 origin;
 
     switch (whence) {
     case SDL_IO_SEEK_SET:
-        newpos = iodata->base + offset;
+        origin = 0;
         break;
     case SDL_IO_SEEK_CUR:
-        newpos = iodata->here + offset;
+        origin = iodata->base ? (iodata->here - iodata->base) : 0;
         break;
     case SDL_IO_SEEK_END:
-        newpos = iodata->stop + offset;
+        origin = length;
         break;
     default:
         SDL_SetError("Unknown value for 'whence'");
         return -1;
     }
-    if (newpos < iodata->base) {
-        newpos = iodata->base;
-    }
-    if (newpos > iodata->stop) {
-        newpos = iodata->stop;
-    }
-    iodata->here = newpos;
-    return (Sint64)(iodata->here - iodata->base);
+    // Clamp the offset before adding it or forming a pointer.
+    const Sint64 position = origin + SDL_clamp(offset, -origin, length - origin);
+    iodata->here = iodata->base ? iodata->base + position : NULL;
+    return position;
 }
 
 static size_t mem_io(void *userdata, void *dst, const void *src, size_t size)
 {
     IOStreamMemData *iodata = (IOStreamMemData *) userdata;
-    const size_t mem_available = (iodata->stop - iodata->here);
+    const size_t mem_available = iodata->base ? (iodata->stop - iodata->here) : 0;
     if (size > mem_available) {
         size = mem_available;
     }
-    SDL_memcpy(dst, src, size);
-    iodata->here += size;
+    if (size) {
+        SDL_memcpy(dst, src, size);
+        iodata->here += size;
+    }
     return size;
 }
 
@@ -1046,7 +1045,7 @@ SDL_IOStream *SDL_IOFromMem(void *mem, size_t size)
 
     iodata->base = (Uint8 *)mem;
     iodata->here = iodata->base;
-    iodata->stop = iodata->base + size;
+    iodata->stop = size ? iodata->base + size : iodata->base;
 
     SDL_IOStream *iostr = SDL_OpenIO(&iface, iodata);
     if (!iostr) {
@@ -1084,7 +1083,7 @@ SDL_IOStream *SDL_IOFromConstMem(const void *mem, size_t size)
 
     iodata->base = (Uint8 *)mem;
     iodata->here = iodata->base;
-    iodata->stop = iodata->base + size;
+    iodata->stop = size ? iodata->base + size : iodata->base;
 
     SDL_IOStream *iostr = SDL_OpenIO(&iface, iodata);
     if (!iostr) {
@@ -1137,15 +1136,16 @@ static bool dynamic_mem_realloc(IOStreamDynamicMemData *iodata, size_t size)
     }
 
     // We're intentionally allocating more memory than needed so it can be null terminated
-    size_t chunks = (((iodata->end - iodata->data.base) + size) / chunksize) + 1;
+    size_t capacity = iodata->data.base ? (size_t)(iodata->end - iodata->data.base) : 0;
+    size_t chunks = ((capacity + size) / chunksize) + 1;
     size_t length = (chunks * chunksize);
     Uint8 *base = (Uint8 *)SDL_realloc(iodata->data.base, length);
     if (!base) {
         return false;
     }
 
-    size_t here_offset = (iodata->data.here - iodata->data.base);
-    size_t stop_offset = (iodata->data.stop - iodata->data.base);
+    size_t here_offset = iodata->data.base ? (size_t)(iodata->data.here - iodata->data.base) : 0;
+    size_t stop_offset = (size_t)mem_size(&iodata->data);
     iodata->data.base = base;
     iodata->data.here = base + here_offset;
     iodata->data.stop = base + stop_offset;
@@ -1156,8 +1156,10 @@ static bool dynamic_mem_realloc(IOStreamDynamicMemData *iodata, size_t size)
 static size_t SDLCALL dynamic_mem_write(void *userdata, const void *ptr, size_t size, SDL_IOStatus *status)
 {
     IOStreamDynamicMemData *iodata = (IOStreamDynamicMemData *) userdata;
-    if (size > (size_t)(iodata->data.stop - iodata->data.here)) {
-        if (size > (size_t)(iodata->end - iodata->data.here)) {
+    const size_t remaining = iodata->data.base ? (size_t)(iodata->data.stop - iodata->data.here) : 0;
+    if (size > remaining) {
+        const size_t capacity_remaining = iodata->data.base ? (size_t)(iodata->end - iodata->data.here) : 0;
+        if (size > capacity_remaining) {
             if (!dynamic_mem_realloc(iodata, size)) {
                 *status = SDL_IO_STATUS_ERROR;
                 return 0;

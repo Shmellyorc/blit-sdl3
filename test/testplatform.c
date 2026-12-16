@@ -210,7 +210,8 @@ static int TST_uallrem(void *a, void *b, int arg, void *result, void *expected)
 
 static int TST_allshl(void *a, void *b, int arg, void *result, void *expected)
 {
-    (*(long long *)result) = (*(long long *)a) << arg;
+    // Test the result bit pattern without shifting a signed negative value.
+    (*(long long *)result) = (long long)((unsigned long long)(*(long long *)a) << arg);
     return (*(long long *)result) == (*(long long *)expected);
 }
 
