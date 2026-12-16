@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(BlitSDLQualification LANGUAGES C)
+find_package(SDL3 3.4 CONFIG REQUIRED COMPONENTS SDL3-static)
+add_executable(blit-sdl-check smoke.c)
+target_link_libraries(blit-sdl-check PRIVATE SDL3::SDL3-static)
+target_compile_features(blit-sdl-check PRIVATE c_std_11)

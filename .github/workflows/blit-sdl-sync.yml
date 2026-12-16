@@ -1,0 +1,247 @@
+name: Blit SDL upstream synchronization
+
+on:
+  schedule:
+    - cron: '31 9 * * *'
+  workflow_dispatch:
+    inputs:
+      track:
+        description: SDL upstream track
+        type: choice
+        options: [stable, development]
+        default: stable
+      stable_tag:
+        description: Optional official SDL3 stable release tag
+        type: string
+      scope:
+        description: Qualification matrix
+        type: choice
+        options: [all, linux-x64]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blit-sdl-sync-${{ inputs.track || 'stable' }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      candidate: ${{ steps.replay.outputs.candidate }}
+      upstream: ${{ steps.select.outputs.commit }}
+      reference: ${{ steps.select.outputs.reference }}
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select and fetch upstream revision
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACK: ${{ inputs.track || 'stable' }}
+          REQUESTED_TAG: ${{ inputs.stable_tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          SCOPE: ${{ inputs.scope || 'all' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p sync
+          upstream=https://github.com/libsdl-org/SDL.git
+          base=$(cat downstream/upstream-base)
+          if [[ "$TRACK" == development ]]; then
+            [[ -z "$REQUESTED_TAG" ]]
+            reference=refs/heads/main
+          else
+            tag=${REQUESTED_TAG:-$(gh api repos/libsdl-org/SDL/releases/latest --jq .tag_name)}
+            [[ "$tag" =~ ^release-3\.([0-9]+)\.([0-9]+)$ ]]
+            gh api "repos/libsdl-org/SDL/releases/tags/$tag" \
+              --jq '(.draft == false and .prerelease == false)' | grep -Fx true
+            reference="refs/tags/$tag"
+          fi
+          git fetch --no-tags "$upstream" "refs/tags/$base:refs/tags/$base" "$reference:refs/blit-upstream/selected"
+          commit=$(git rev-parse 'refs/blit-upstream/selected^{commit}')
+          if [[ "$TRACK" == stable ]]; then
+            git merge-base --is-ancestor "$base" "$commit"
+          fi
+          if [[ "$EVENT_NAME" == schedule && "$commit" == "$(git rev-parse "$base^{commit}")" ]]; then
+            echo "Stable SDL is already at $base ($commit)." | tee sync/status.txt >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          matrix=$(python3 -c 'import json,sys; d=json.load(open("downstream/targets.json")); print(json.dumps(d[:1] if sys.argv[1]=="linux-x64" else d))' "$SCOPE")
+          {
+            echo "commit=$commit"
+            echo "reference=$reference"
+            echo "matrix=$matrix"
+          } >>"$GITHUB_OUTPUT"
+          printf 'Track %s selected %s at %s.\n' "$TRACK" "$reference" "$commit" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Reapply downstream changes
+        id: replay
+        if: steps.select.outputs.commit != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          downstream/sync.sh refs/blit-upstream/selected sync 2>&1 | tee sync/replay.log
+          # Newly added upstream workflows must receive an explicit downstream review.
+          git fetch sync/candidate.bundle HEAD
+          unexpected=$(git ls-tree -r --name-only FETCH_HEAD -- .github/workflows/ |
+            grep -Ev '^\.github/workflows/blit-sdl-sync\.yml$' || true)
+          if [[ -n "$unexpected" ]]; then
+            printf 'Review new upstream workflow paths:\n%s\n' "$unexpected" | tee -a sync/replay.log
+            exit 1
+          fi
+          cat sync/revisions.txt >>"$GITHUB_STEP_SUMMARY"
+          grep '^candidate_commit=' sync/revisions.txt | sed 's/^candidate_commit=/candidate=/' >>"$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synchronization-report
+          path: sync/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  qualify:
+    needs: prepare
+    if: needs.prepare.outputs.candidate != ''
+    name: ${{ matrix.target.id }} / ${{ matrix.profile }}
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+        profile: [Full, Blit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: synchronization-report
+          path: sync
+      - name: Verify and check out candidate
+        env:
+          UPSTREAM_REFERENCE: ${{ needs.prepare.outputs.reference }}
+          UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream }}
+          CANDIDATE_SHA: ${{ needs.prepare.outputs.candidate }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/libsdl-org/SDL.git "$UPSTREAM_REFERENCE"
+          if [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$UPSTREAM_SHA" ]]; then
+            git fetch --no-tags https://github.com/libsdl-org/SDL.git "$UPSTREAM_SHA"
+          fi
+          [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$UPSTREAM_SHA" ]]
+          git bundle verify sync/candidate.bundle
+          git fetch sync/candidate.bundle HEAD
+          [[ "$(git rev-parse FETCH_HEAD)" == "$CANDIDATE_SHA" ]]
+          git merge-base --is-ancestor "$UPSTREAM_SHA" "$CANDIDATE_SHA"
+          git checkout --detach "$CANDIDATE_SHA"
+
+      - name: Install Linux build and desktop dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpulse-dev libdbus-1-dev libudev-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
+            libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols \
+            libdecor-0-dev libdrm-dev libgbm-dev libgl-dev libegl-dev libgles-dev \
+            libvulkan1 mesa-vulkan-drivers xvfb xauth
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >>"$GITHUB_ENV"
+
+      - name: Build and qualify the SDL package
+        env:
+          PROFILE: ${{ matrix.profile }}
+          ARCH: ${{ matrix.target.arch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qualification
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a python3 -u downstream/qualify.py "$PROFILE" qualification --require-gpu 2>&1 | tee qualification/qualification.log
+          else
+            python -u downstream/qualify.py "$PROFILE" qualification --arch "$ARCH" 2>&1 | tee qualification/qualification.log
+          fi
+
+      - name: Checksum candidate SDK
+        env:
+          TARGET: ${{ matrix.target.id }}
+          PROFILE: ${{ matrix.profile }}
+          UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream }}
+          CANDIDATE_SHA: ${{ needs.prepare.outputs.candidate }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="blit-sdl3-candidate-$TARGET-$PROFILE.tar.gz"
+          cp sync/revisions.txt sync/patches.txt qualification/qualification.json qualification/SDL_build_config.h qualification/sdk/
+          cmake -E tar czf "$archive" --format=gnutar -- qualification/sdk
+          cmake -E sha256sum "$archive" >"$archive.sha256"
+          cat qualification/qualification.json >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qualification-${{ matrix.target.id }}-${{ matrix.profile }}
+          path: |
+            qualification/*.json
+            qualification/*.xml
+            qualification/*.log
+            qualification/SDL_build_config.h
+            blit-sdl3-candidate-*.tar.gz*
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    needs: [prepare, qualify]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TRACK: ${{ inputs.track || 'stable' }}
+      PREPARE_RESULT: ${{ needs.prepare.result }}
+      QUALIFY_RESULT: ${{ needs.qualify.result }}
+      CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+      UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+      SCOPE: ${{ inputs.scope || 'all' }}
+    steps:
+      - name: Report results and notify maintainers when needed
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "## SDL $TRACK synchronization"
+            echo
+            echo "- Upstream revision: ${UPSTREAM:-none selected}"
+            echo "- Candidate revision: ${CANDIDATE:-none built}"
+            echo "- Scope: $SCOPE"
+            echo "- Patch replay: $PREPARE_RESULT"
+            echo "- Qualification matrix: $QUALIFY_RESULT"
+            echo
+            echo "Production releases require a separate maintainer decision and full runtime evidence."
+          } | tee "$GITHUB_STEP_SUMMARY"
+          if [[ "$PREPARE_RESULT" == success && "$QUALIFY_RESULT" =~ ^(success|skipped)$ ]]; then exit 0; fi
+          title="Blit SDL $TRACK synchronization requires review"
+          issue=$(gh issue list --state open --search "in:title $title" --json title,number \
+            | jq -r --arg title "$title" '.[] | select(.title == $title) | .number' | head -n 1)
+          if [[ -z "$issue" ]]; then
+            notice="$RUNNER_TEMP/blit-sdl-sync-notice.md"
+            cp "$GITHUB_STEP_SUMMARY" "$notice"
+            printf '\n[Run and artifacts](%s/%s/actions/runs/%s)\n' "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_RUN_ID" >>"$notice"
+            gh issue create --title "$title" --body-file "$notice" --assignee "${GH_REPO%/*}"
+          fi
+          exit 1
