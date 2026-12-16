@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import time
 from xml.etree import ElementTree
@@ -136,7 +137,21 @@ def main():
     run("cmake", "--build", smoke, "--config", configuration)
     exe = smoke / (f"{configuration}/blit-sdl-check.exe" if system == "Windows" else "blit-sdl-check")
     arch_mode = "native"
-    if system == "Darwin" and args.arch == "arm64;x86_64":
+    if system == "Windows":
+        with exe.open("rb") as binary:
+            binary.seek(0x3c)
+            header_offset = struct.unpack("<I", binary.read(4))[0]
+            binary.seek(header_offset)
+            header = binary.read(6)
+        expected_machine = 0xaa64 if args.arch == "ARM64" else 0x8664
+        if header != b"PE\0\0" + struct.pack("<H", expected_machine):
+            raise RuntimeError(f"{exe}: expected Windows {args.arch} executable")
+        host_arch = os.environ.get("PROCESSOR_ARCHITEW6432", platform.machine()).lower()
+        native_arches = {"arm64", "aarch64"} if args.arch == "ARM64" else {"amd64", "x86_64"}
+        if host_arch not in native_arches:
+            arch_mode = f"executed {args.arch} on {host_arch} with translation"
+    universal = system == "Darwin" and args.arch == "arm64;x86_64"
+    if universal:
         lipo = subprocess.check_output(["lipo", "-archs", exe], text=True).split()
         if set(lipo) != {"arm64", "x86_64"}:
             raise RuntimeError(f"Missing universal slices: {lipo}")
@@ -164,10 +179,29 @@ def main():
             raise RuntimeError(f"{driver} probe returned {result}")
         run(exe, "gpu", driver, env=gpu_env)
         gpu_results[driver] = "render, readback, and presentation passed"
+    translated = {}
+    if universal and platform.machine() == "arm64":
+        launch = ["arch", "-x86_64"]
+        if subprocess.run([*launch, "/usr/bin/true"], check=False).returncode:
+            translated["x86_64"] = "compiled, translation unavailable"
+        else:
+            run(*launch, exe, "basic", env=env)
+            translated["x86_64"] = "basic runtime passed with Rosetta"
+            metal_env = {key: value for key, value in env.items() if key != "SDL_VIDEODRIVER"}
+            metal_env["SDL_GPU_DRIVER"] = "metal"
+            result = run(*launch, exe, "probe", "metal", env=metal_env, check=False)
+            if result == 77:
+                translated["metal"] = "compiled, device unavailable under Rosetta"
+            elif result:
+                raise RuntimeError(f"Metal probe under Rosetta returned {result}")
+            else:
+                run(*launch, exe, "gpu", "metal", env=metal_env)
+                translated["metal"] = "render, readback, and presentation passed with Rosetta"
+
     (out / "qualification.json").write_text(json.dumps({
         "profile": args.profile, "os": system, "machine": platform.machine(),
         "execution": arch_mode, "sanitizers": args.sanitize, "build_seconds": elapsed,
-        "gpu": gpu_results, "vulkan_icd": env.get("VK_DRIVER_FILES"),
+        "gpu": gpu_results, "translated": translated, "vulkan_icd": env.get("VK_DRIVER_FILES"),
         "upstream_tests_exit_code": upstream_status,
     }, indent=2) + "\n")
     if upstream_status:
