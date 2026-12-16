@@ -17,6 +17,8 @@ cmake --install build-blit --config Release --prefix sdk-blit
 
 Both installations include the shared and static libraries, CMake metadata, headers and upstream license. Tests, test support library, examples and development documentation stay out of the SDK. A subset of SDL entry points remains present as upstream stubs when a subsystem is disabled. Consumers needing those subsystems should use Full.
 
+Published Windows SDKs use the static release MSVC runtime. Published macOS SDKs target macOS 13.0 or later. The qualification build applies these settings to both profiles and their installed SDK smoke tests.
+
 ### Dependency inventory
 
 The audit covers Blit commit `662d63df8ac836ced968b6472069f3d39ef6d3b8`. `blit-sdl-calls.tsv` lists direct SDL function calls by source file, including tests.

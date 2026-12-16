@@ -77,9 +77,9 @@ def main():
         generator = generators.get(version.split(".")[0])
         if not generator:
             raise RuntimeError(f"Unsupported Visual Studio installation for {args.arch}: {version}")
-        compiler = ["-G", generator, "-A", args.arch]
+        compiler = ["-G", generator, "-A", args.arch, "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"]
     elif system == "Darwin" and args.arch:
-        compiler = [f"-DCMAKE_OSX_ARCHITECTURES={args.arch}"]
+        compiler = [f"-DCMAKE_OSX_ARCHITECTURES={args.arch}", "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0"]
     env = os.environ.copy()
     env.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     config = ["-DCMAKE_BUILD_TYPE=Release"]
