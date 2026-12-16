@@ -22,7 +22,7 @@ on:
       apple_silicon_runner:
         description: Standard Apple Silicon runner image
         type: choice
-        options: [macos-15, macos-26]
+        options: [macos-15, macos-26, xcode-27]
         default: macos-26
 
 permissions:
@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN" =~ ^[1-9][0-9]*$ ]]
-          case "$APPLE_RUNNER" in macos-15|macos-26) ;; *) exit 2 ;; esac
+          case "$APPLE_RUNNER" in macos-15|macos-26|xcode-27) ;; *) exit 2 ;; esac
           if [[ -z "$BLIT_REF" ]]; then
             BLIT_REF=$(gh api repos/Shmellyorc/Blit/commits/main --jq .sha)
           fi
