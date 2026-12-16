@@ -24,7 +24,7 @@ on:
       scope:
         description: Qualification matrix
         type: choice
-        options: [all, linux-x64, windows-arm64]
+        options: [all, linux-x64, linux-arm64, windows-x64, windows-arm64, macos-universal]
         default: all
 
 permissions:
@@ -57,6 +57,7 @@ jobs:
           TRACK: ${{ inputs.track || 'stable' }}
           REQUESTED_TAG: ${{ inputs.stable_tag }}
           EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
           SCOPE: ${{ inputs.scope || 'all' }}
         shell: bash
         run: |
@@ -100,6 +101,14 @@ jobs:
               fi
             done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/blit-sdl-sync.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=15" \
               --jq '.workflow_runs[].id')
+          fi
+          if [[ "$EVENT_NAME" == push && "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]] &&
+              git cat-file -e "$PUSH_BEFORE^{commit}"; then
+            changed=$(git diff --name-only "$PUSH_BEFORE" HEAD)
+            if grep -q '^src/gpu/metal/' <<< "$changed" &&
+                ! grep -Eqv '^(src/gpu/metal/|downstream/gpu/|\.github/workflows/blit-sdl-(sync|gpu|release-check)\.yml$)' <<< "$changed"; then
+              SCOPE=macos-universal
+            fi
           fi
           matrix=$(python3 -c 'import json,sys; d=json.load(open("downstream/targets.json")); print(json.dumps([t for t in d if sys.argv[1] in ("all", t["id"])]))' "$SCOPE")
           {
