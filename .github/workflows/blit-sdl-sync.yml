@@ -113,7 +113,7 @@ jobs:
     if: needs.prepare.outputs.candidate != ''
     name: ${{ matrix.target.id }} / ${{ matrix.profile }}
     runs-on: ${{ matrix.target.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -183,13 +183,24 @@ jobs:
           path: blit-consumer
           persist-credentials: false
 
+      - name: Restore Blit native dependency cache
+        if: matrix.target.id == 'linux-x64'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/blit-vcpkg
+          key: blit-sdl-blit-native-${{ hashFiles('blit-consumer/tools/ci/vcpkg.json') }}-linux-x64
+
       - name: Run Blit compatibility tests and packaged examples
         if: matrix.target.id == 'linux-x64'
         shell: bash
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/blit-vcpkg
+          VCPKG_BINARY_SOURCES: clear;default,readwrite
         run: |
           set -euo pipefail
-          sudo apt-get install -y zlib1g-dev libzstd-dev libzip-dev libwebp-dev \
-            libfreetype-dev libharfbuzz-dev libicu-dev libpcre2-dev python3-pil ninja-build
+          sudo apt-get install -y autoconf autoconf-archive automake libtool ninja-build \
+            python3-pil xdotool x11-xkb-utils zenity xclip
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
           downstream/check-blit.sh blit-consumer qualification/sdk qualification/blit \
             2>&1 | tee qualification/blit-compatibility.log
 

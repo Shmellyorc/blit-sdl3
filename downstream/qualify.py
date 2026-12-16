@@ -11,9 +11,9 @@ import subprocess
 import time
 
 
-def run(*args, env=None):
+def run(*args, env=None, check=True):
     print("+", subprocess.list2cmdline([str(arg) for arg in args]), flush=True)
-    subprocess.run(args, env=env, check=True)
+    return subprocess.run(args, env=env, check=check).returncode
 
 
 def main():
@@ -90,7 +90,7 @@ def main():
         # The upstream YUV display program needs the renderer. The disabled
         # audio and rendering suites inside testautomation follow the build options.
         upstream_tests.extend(("-E", "^test(yuv|audioinfo)$"))
-    run(*upstream_tests, env=env)
+    upstream_status = run(*upstream_tests, env=env, check=False)
 
     # Reconfigure the same SDL source with SDK install settings. The build
     # used SDL's own test harness, which is excluded from the package.
@@ -134,7 +134,10 @@ def main():
         "profile": args.profile, "os": system, "machine": platform.machine(),
         "execution": arch_mode, "sanitizers": args.sanitize, "build_seconds": elapsed,
         "gpu": gpu_results, "vulkan_icd": env.get("VK_DRIVER_FILES"),
+        "upstream_tests_exit_code": upstream_status,
     }, indent=2) + "\n")
+    if upstream_status:
+        raise RuntimeError(f"Upstream CTest qualification returned {upstream_status}")
 
 
 if __name__ == "__main__":
