@@ -85,11 +85,13 @@ def cmake_architecture(target):
     return ["-G", "Ninja"]
 
 
-def shader(build, backend, target):
+def shader(build, backend, shader_dir):
     if backend == "metal":
         return HERE / "storage.metal"
-    if target.startswith("windows-"):
-        # The Windows SDK compiler can emit both DXIL and SPIR-V.
+    if backend == "direct3d12":
+        output = shader_dir / "storage.dxil"
+        if output.is_file():
+            return output
         dxc = shutil.which("dxc")
         if not dxc:
             kits = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits" / "10" / "bin"
@@ -97,16 +99,19 @@ def shader(build, backend, target):
             if not compilers:
                 raise RuntimeError("The Windows SDK did not provide dxc.exe")
             dxc = compilers[-1]
-        output = build / ("storage.spv" if backend == "vulkan" else "storage.dxil")
-        options = ["-spirv", "-fspv-target-env=vulkan1.0"] if backend == "vulkan" else []
-        run(dxc, "-T", "cs_6_0", "-E", "main", *options, "-Fo", output, HERE / "storage.hlsl")
+        compiled = build / "storage.dxil"
+        run(dxc, "-T", "cs_6_0", "-E", "main", "-Fo", compiled, HERE / "storage.hlsl")
+        shutil.move(compiled, output)
         return output
-    output = build / "storage.spv"
-    run("glslangValidator", "-V", HERE / "storage.comp", "-o", output)
+    output = shader_dir / "storage.spv"
+    if not output.is_file():
+        compiled = build / "storage.spv"
+        run("glslangValidator", "-V", HERE / "storage.comp", "-o", compiled)
+        shutil.move(compiled, output)
     return output
 
 
-def execute(exe, target, output):
+def execute(exe, target, output, shader_dir):
     arch, _, drivers = TARGETS[target]
     launches = [(arch, [], "native")]
     if target == "macos-universal":
@@ -118,7 +123,7 @@ def execute(exe, target, output):
     env = os.environ.copy()
     env.pop("SDL_GPU_DRIVER", None)
     for backend in drivers:
-        code = shader(exe.parent, backend, target)
+        code = shader(exe.parent, backend, shader_dir)
         for slice_arch, prefix, execution in launches:
             command = [*prefix, exe, backend, code]
             print(subprocess.list2cmdline([str(arg) for arg in command]), flush=True)
@@ -127,6 +132,7 @@ def execute(exe, target, output):
             print(process.stdout, end="", flush=True)
             optional = target.startswith("windows-") and backend == "vulkan"
             result = {"backend": backend, "architecture": slice_arch, "execution": execution,
+                      "compute_shader_sha256": sha256(code),
                       "required": not optional}
             if process.returncode == 77 and optional:
                 result["status"] = "adapter-unavailable"
@@ -222,6 +228,7 @@ def main():
     parser.add_argument("profile", choices=("Full", "Blit"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--build-run", type=int, required=True)
+    parser.add_argument("--shaders", type=Path)
     parser.add_argument("--blit", type=Path)
     parser.add_argument("--vcpkg", type=Path)
     options = parser.parse_args()
@@ -230,6 +237,8 @@ def main():
 
     output = options.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    shader_dir = options.shaders.resolve() if options.shaders else output / "shaders"
+    shader_dir.mkdir(parents=True, exist_ok=True)
     expected = revisions(options.replay)
     sdk, config, digest, config_hash = unpack(options.artifact, expected, options.target, options.profile, output)
     build = output / "probe"
@@ -254,7 +263,7 @@ def main():
         "runner_image": os.environ.get("ImageOS", ""),
         "runner_image_version": os.environ.get("ImageVersion", ""),
         "host": platform.platform(),
-        "results": execute(exe, options.target, output),
+        "results": execute(exe, options.target, output, shader_dir),
     }
     (output / "gpu.json").write_text(json.dumps(report, indent=2) + "\n")
     if options.blit:
