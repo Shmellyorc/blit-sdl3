@@ -9,11 +9,43 @@ import re
 import shutil
 import subprocess
 import time
+from xml.etree import ElementTree
 
 
 def run(*args, env=None, check=True):
     print("+", subprocess.list2cmdline([str(arg) for arg in args]), flush=True)
     return subprocess.run(args, env=env, check=check).returncode
+
+
+
+def diagnose_atomic_timeout(build, configuration, report, env, out):
+    """Collect a second measurement without changing the CTest verdict."""
+    cases = ElementTree.parse(report).iter("testcase")
+    if not any(case.get("name") == "testatomic" and
+               case.find("failure") is not None for case in cases):
+        return
+
+    listing = json.loads(subprocess.check_output([
+        "ctest", "--test-dir", build, "-C", configuration, "--show-only=json-v1",
+    ], text=True, env=env))
+    test = next(case for case in listing["tests"] if case["name"] == "testatomic")
+    properties = {prop["name"]: prop["value"] for prop in test["properties"]}
+    started = time.monotonic()
+    try:
+        result = subprocess.run(test["command"], cwd=properties.get("WORKING_DIRECTORY"),
+                                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace", timeout=120)
+        status = result.returncode
+        output = result.stdout
+    except subprocess.TimeoutExpired as error:
+        status = "diagnostic timeout"
+        output = (error.stdout or b"").decode(errors="replace")
+    record = {"qualification_timeout_seconds": properties.get("TIMEOUT"),
+              "diagnostic_budget_seconds": 120, "diagnostic_result": status,
+              "diagnostic_elapsed_seconds": time.monotonic() - started,
+              "last_lines": output.splitlines()[-12:]}
+    (out / "windows-atomic-diagnostic.json").write_text(json.dumps(record, indent=2) + "\n")
+    print("Windows ARM64 testatomic diagnostic:", json.dumps(record), flush=True)
 
 
 def main():
@@ -91,6 +123,8 @@ def main():
         # audio and rendering suites inside testautomation follow the build options.
         upstream_tests.extend(("-E", "^test(yuv|audioinfo)$"))
     upstream_status = run(*upstream_tests, env=env, check=False)
+    if upstream_status and system == "Windows" and args.arch == "ARM64":
+        diagnose_atomic_timeout(build, configuration, out / "upstream-tests.xml", env, out)
 
     # Reconfigure the same SDL source with SDK install settings. The build
     # used SDL's own test harness, which is excluded from the package.
