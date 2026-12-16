@@ -74,6 +74,24 @@ cleanup:
     return ok;
 }
 
+static bool memory_stream(void)
+{
+    bool ok = false;
+    SDL_IOStream *stream = SDL_IOFromDynamicMem();
+    Uint8 byte = 0;
+    CHECK(stream);
+    CHECK(SDL_GetIOSize(stream) == 0 && SDL_SeekIO(stream, 0, SDL_IO_SEEK_SET) == 0);
+    CHECK(SDL_ReadIO(stream, &byte, 1) == 0 && SDL_GetIOStatus(stream) == SDL_IO_STATUS_EOF);
+    CHECK(SDL_WriteIO(stream, "Blit", 4) == 4);
+    CHECK(SDL_SeekIO(stream, SDL_MAX_SINT64, SDL_IO_SEEK_CUR) == 4);
+    CHECK(SDL_SeekIO(stream, SDL_MIN_SINT64, SDL_IO_SEEK_END) == 0);
+    CHECK(SDL_ReadIO(stream, &byte, 1) == 1 && byte == 'B');
+    ok = true;
+cleanup:
+    if (stream && !SDL_CloseIO(stream)) ok = false;
+    return ok;
+}
+
 static bool window_and_input(bool desktop)
 {
     bool ok = false;
@@ -239,7 +257,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
             return 1;
         }
-        int result = basic ? !(window_and_input(!strcmp(argv[1], "desktop")) && gamepad()) :
+        int result = basic ? !(window_and_input(!strcmp(argv[1], "desktop")) && gamepad() && memory_stream()) :
                              gpu_cycle(argv[2], probe);
         SDL_Quit();
         if (result) return result;
