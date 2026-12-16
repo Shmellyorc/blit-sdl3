@@ -3,6 +3,14 @@ name: Blit SDL upstream synchronization
 on:
   schedule:
     - cron: '31 9 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'downstream/upstream-base'
+      - 'downstream/cmake/**'
+      - 'include/SDL3/SDL_gpu.h'
+      - 'src/gpu/**'
+      - 'src/render/gpu/**'
   workflow_dispatch:
     inputs:
       track:
@@ -21,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: blit-sdl-sync-${{ inputs.track || 'stable' }}-${{ inputs.scope || 'all' }}
@@ -74,6 +83,24 @@ jobs:
             echo "Stable SDL is already at $base ($commit)." | tee sync/status.txt >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          if [[ "$EVENT_NAME" == schedule ]]; then
+            expected=$(jq -r '.[] | .id as $target | "qualification-\($target)-Full", "qualification-\($target)-Blit"' \
+              downstream/targets.json | sort)
+            while read -r previous; do
+              artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$previous/artifacts" --paginate \
+                --jq '.artifacts[] | select(.expired == false) | .name' | sort)
+              [[ -z $(comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$artifacts")) ]] || continue
+              report=$(mktemp -d)
+              if gh run download "$previous" --name synchronization-report --dir "$report" &&
+                  grep -Fxq "upstream_commit=$commit" "$report/revisions.txt" &&
+                  grep -Fxq "downstream_head=$GITHUB_SHA" "$report/revisions.txt"; then
+                printf 'Exact candidate SDKs are available from run %s.\n' "$previous" |
+                  tee sync/status.txt >>"$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/blit-sdl-sync.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=15" \
+              --jq '.workflow_runs[].id')
+          fi
           matrix=$(python3 -c 'import json,sys; d=json.load(open("downstream/targets.json")); print(json.dumps([t for t in d if sys.argv[1] in ("all", t["id"])]))' "$SCOPE")
           {
             echo "commit=$commit"
@@ -92,7 +119,7 @@ jobs:
           # Newly added upstream workflows must receive an explicit downstream review.
           git fetch sync/candidate.bundle HEAD
           unexpected=$(git ls-tree -r --name-only FETCH_HEAD -- .github/workflows/ |
-            grep -Ev '^\.github/workflows/blit-sdl-sync\.yml$' || true)
+            grep -Ev '^\.github/workflows/blit-sdl-(sync|gpu|release-check)\.yml$' || true)
           if [[ -n "$unexpected" ]]; then
             printf 'Review new upstream workflow paths:\n%s\n' "$unexpected" | tee -a sync/replay.log
             exit 1

@@ -1,0 +1,11 @@
+#version 450
+layout(local_size_x = 1) in;
+layout(std430, set = 1, binding = 0) buffer Results {
+    uint data[];
+} output_data;
+
+void main()
+{
+    uint index = gl_GlobalInvocationID.x;
+    output_data.data[index] = 9u + index * 7u;
+}

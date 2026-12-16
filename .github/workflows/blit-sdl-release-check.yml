@@ -1,0 +1,90 @@
+name: Verify Blit SDL release qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Upstream synchronization run containing the release SDKs
+        type: string
+        required: true
+      gpu_run:
+        description: Comprehensive GPU qualification run for those SDKs
+        type: string
+        required: true
+      candidate:
+        description: Exact downstream SDL candidate commit
+        type: string
+        required: true
+      upstream_tag:
+        description: Published stable SDL release tag
+        type: string
+        required: true
+      blit_revision:
+        description: Exact Blit consumer commit
+        type: string
+        required: true
+      platforms:
+        description: Platforms included in this release
+        type: choice
+        options: [all, linux, windows, macos]
+        default: all
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  release-evidence:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify build and qualification provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+          GPU_RUN: ${{ inputs.gpu_run }}
+          SDL_CANDIDATE: ${{ inputs.candidate }}
+          SDL_TAG: ${{ inputs.upstream_tag }}
+          BLIT_REF: ${{ inputs.blit_revision }}
+          PLATFORMS: ${{ inputs.platforms }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN" =~ ^[1-9][0-9]*$ && "$GPU_RUN" =~ ^[1-9][0-9]*$ ]]
+          [[ "$SDL_TAG" =~ ^release-3\.[0-9]+\.[0-9]+$ ]]
+          gh api "repos/libsdl-org/SDL/releases/tags/$SDL_TAG" --jq '(.draft == false and .prerelease == false)' |
+            grep -Fx true
+          git fetch --no-tags https://github.com/libsdl-org/SDL.git "refs/tags/$SDL_TAG"
+          upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
+          check_run() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1" |
+              jq -e --arg repo "$GITHUB_REPOSITORY" --arg workflow "$2" \
+                '.status == "completed" and .head_repository.full_name == $repo and
+                 .head_branch == "main" and .path == (".github/workflows/" + $workflow)'
+          }
+          check_run "$BUILD_RUN" blit-sdl-sync.yml
+          check_run "$GPU_RUN" blit-sdl-gpu.yml
+          sdk_pattern='qualification-*'
+          gpu_pattern='gpu-qualification-*'
+          if [[ "$PLATFORMS" != all ]]; then
+            sdk_pattern="qualification-$PLATFORMS-*"
+            gpu_pattern="gpu-qualification-$PLATFORMS-*"
+          fi
+          gh run download "$BUILD_RUN" --name synchronization-report --dir build-evidence/replay
+          gh run download "$BUILD_RUN" --pattern "$sdk_pattern" --dir build-evidence
+          gh run download "$GPU_RUN" --pattern "$gpu_pattern" --dir gpu-evidence
+          python3 downstream/gpu/verify_release.py build-evidence gpu-evidence \
+            "$PLATFORMS" "$SDL_CANDIDATE" "$BLIT_REF" --build-run "$BUILD_RUN" --gpu-run "$GPU_RUN" \
+            --upstream "$upstream" \
+            --output release-qualification.json
+          printf 'Verified release evidence for %s (%s).\n' "$SDL_CANDIDATE" "$PLATFORMS" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-qualification
+          path: release-qualification.json
+          if-no-files-found: error
+          retention-days: 30
