@@ -36,7 +36,7 @@ jobs:
       reference: ${{ steps.select.outputs.reference }}
       matrix: ${{ steps.select.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -100,7 +100,7 @@ jobs:
           cat sync/revisions.txt >>"$GITHUB_STEP_SUMMARY"
           grep '^candidate_commit=' sync/revisions.txt | sed 's/^candidate_commit=/candidate=/' >>"$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: synchronization-report
@@ -120,10 +120,10 @@ jobs:
         target: ${{ fromJSON(needs.prepare.outputs.matrix) }}
         profile: [Full, Blit]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: synchronization-report
           path: sync
@@ -155,7 +155,7 @@ jobs:
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
             libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols \
             libdecor-0-dev libdrm-dev libgbm-dev libgl-dev libegl-dev libgles-dev \
-            libvulkan1 mesa-vulkan-drivers xvfb xauth
+            libvulkan1 mesa-vulkan-drivers xvfb xauth openbox x11-utils
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -n "$icd"
           echo "VK_DRIVER_FILES=$icd" >>"$GITHUB_ENV"
@@ -169,17 +169,42 @@ jobs:
           set -euo pipefail
           mkdir -p qualification
           if [[ "$RUNNER_OS" == Linux ]]; then
-            xvfb-run -a python3 -u downstream/qualify.py "$PROFILE" qualification --require-gpu 2>&1 | tee qualification/qualification.log
+            xvfb-run -a downstream/x11-session.sh python3 -u downstream/qualify.py "$PROFILE" qualification --require-gpu 2>&1 | tee qualification/qualification.log
           else
             python -u downstream/qualify.py "$PROFILE" qualification --arch "$ARCH" 2>&1 | tee qualification/qualification.log
           fi
+
+      - name: Check out the pinned Blit consumer
+        if: matrix.target.id == 'linux-x64'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Shmellyorc/Blit
+          ref: 662d63df8ac836ced968b6472069f3d39ef6d3b8
+          path: blit-consumer
+          persist-credentials: false
+
+      - name: Run Blit compatibility tests and packaged examples
+        if: matrix.target.id == 'linux-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y zlib1g-dev libzstd-dev libzip-dev libwebp-dev \
+            libfreetype-dev libharfbuzz-dev libicu-dev libpcre2-dev python3-pil ninja-build
+          downstream/check-blit.sh blit-consumer qualification/sdk qualification/blit \
+            2>&1 | tee qualification/blit-compatibility.log
+
+      - name: Run Linux sanitizer qualification
+        if: matrix.target.id == 'linux-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CC=clang python3 -u downstream/qualify.py "${{ matrix.profile }}" qualification/sanitizers \
+            --sanitize --require-gpu 2>&1 | tee qualification/sanitizers.log
 
       - name: Checksum candidate SDK
         env:
           TARGET: ${{ matrix.target.id }}
           PROFILE: ${{ matrix.profile }}
-          UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream }}
-          CANDIDATE_SHA: ${{ needs.prepare.outputs.candidate }}
         shell: bash
         run: |
           set -euo pipefail
@@ -189,7 +214,7 @@ jobs:
           cmake -E sha256sum "$archive" >"$archive.sha256"
           cat qualification/qualification.json >>"$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: qualification-${{ matrix.target.id }}-${{ matrix.profile }}
@@ -198,6 +223,9 @@ jobs:
             qualification/*.xml
             qualification/*.log
             qualification/SDL_build_config.h
+            qualification/blit/*.xml
+            qualification/sanitizers/*.xml
+            qualification/sanitizers/*.json
             blit-sdl3-candidate-*.tar.gz*
           if-no-files-found: ignore
           retention-days: 14
