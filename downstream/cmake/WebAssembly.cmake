@@ -1,0 +1,9 @@
+# Emscripten player profile. Load as a CMake initial cache.
+set(SDL_SHARED OFF CACHE BOOL "")
+set(SDL_STATIC ON CACHE BOOL "")
+set(SDL_TESTS OFF CACHE BOOL "")
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "")
+set(SDL_EXAMPLES OFF CACHE BOOL "")
+set(SDL_GPU ON CACHE BOOL "")
+set(SDL_WEBGPU ON CACHE BOOL "")
+set(SDL_PTHREADS OFF CACHE BOOL "")
